@@ -1,0 +1,712 @@
+---
+title: "ADA PROJECT"
+author: "Dennis Tsagli"
+date: "`r Sys.Date()`"
+output: html_document
+---
+#Loading packages.
+```{r setup, include=FALSE}
+
+
+library(purrr)
+library(knitr)
+library(kableExtra)
+library(ggplot2)
+library(dplyr)
+library(haven)
+library(psych)
+library(table1)
+library(tableone)
+library(readr)
+library(broom)
+library(forcats)
+library(mitools)
+library(survey)
+library(gtsummary)
+library(gt)
+library(flextable)
+library(officer)
+library(tidyr)
+library(tidyverse)
+library(dplyr)
+library(mice)
+library(DiagrammeR)
+library(DiagrammeRsvg)
+library(rsvg)
+library(glue)
+```
+
+#Importing raw BRFSS 2023 data
+```{r}
+brfss23 <- read_xpt("LLCP2023.XPT")
+```
+
+
+#Selecting variables of interest.
+#Weighting these as well.Renaming the the new dataset brfss_current1
+```{r}
+vars_needed <- c(
+  "_LLCPWT","_STSTR","_PSU",                    #weights
+  "EMTSUPRT","SDLONELY",                        # exposures
+  "_SMOKER3","SMOKDAY2","_TOTINDA","_BMI5",
+  "BPHIGH6","TOLDHI3","DIABETE4",                # outcomes
+  "_AGEG5YR","SEXVAR","EDUCA","INCOME3",
+  "MARITAL","EMPLOY1","PRIMINS1","_HLTHPL1","_URBSTAT","_IMPRACE"      # covariates
+)
+
+brfss_current1 <- brfss23 %>%
+  select(any_of(vars_needed))
+```
+
+#Defining and categorizing cardiovascular outcomes my variabLes. 
+#These are my LE8 (well, 6 as I exclude sleep and diet) 
+#I am doing all of these from brfss_currrent1
+```{r}
+brfss_current1 <- brfss_current1 %>%
+  mutate(
+    # Smoking
+    smoking = case_when(
+      `_SMOKER3` %in% c(1,2) ~ 1,   # current
+      `_SMOKER3` %in% c(3,4) ~ 0,   # former/never
+      TRUE ~ NA_real_
+    ),
+    # Physical inactivity
+    inactivity = case_when(
+      `_TOTINDA` == 2 ~ 1,          # inactive
+      `_TOTINDA` == 1 ~ 0,          # active
+      TRUE ~ NA_real_
+    ),
+    # Obesity
+    obesity = case_when(
+      `_BMI5` >= 2500 ~ 1,          # BMI ≥ 25
+      `_BMI5` < 2500 & `_BMI5` > 0 ~ 0,
+      TRUE ~ NA_real_
+    ),
+    # Hypertension
+    hypertension = case_when(
+      BPHIGH6 == 1 ~ 1,             # yes
+      BPHIGH6 %in% c(2,3,4) ~ 0,    # no / borderline / pregnancy only
+      TRUE ~ NA_real_
+    ),
+    # Cholesterol
+    cholesterol = case_when(
+      TOLDHI3 == 1 ~ 1,
+      TOLDHI3 %in% c(2,3) ~ 0,
+      TRUE ~ NA_real_
+    ),
+    # Diabetes
+    diabetes = case_when(
+      DIABETE4 == 1 ~ 1,
+      DIABETE4 %in% c(2,3,4) ~ 0,
+      TRUE ~ NA_real_
+    )
+  )
+
+```
+
+#Restricting to midlife adults (age of 45-64) and defining and creating my co-variates.
+```{r}
+brfss_current1 <- brfss_current1 %>%
+  # Restrict to midlife adults (45–64 years)
+  filter(`_AGEG5YR` %in% 9:12) %>%   
+  
+  mutate(
+    ## Age group
+    age_group = case_when(
+      `_AGEG5YR` %in% c(9,10) ~ "45–54",
+      `_AGEG5YR` %in% c(11,12) ~ "55–64",
+      TRUE ~ NA_character_
+    ),
+    
+    ## Sex
+    sex = case_when(
+      SEXVAR == 1 ~ "Male",
+      SEXVAR == 2 ~ "Female",
+      TRUE ~ NA_character_
+    ),
+    
+    ## Education
+    education = case_when(
+      EDUCA %in% c(1,2) ~ "<HS",
+      EDUCA %in% c(3,4,5) ~ "HS/Some college",
+      EDUCA == 6 ~ "College+",
+      TRUE ~ NA_character_
+    ),
+    
+    ## Income
+    income = case_when(
+      INCOME3 %in% c(1,2) ~ "Low (<25k)",
+      INCOME3 %in% c(3,4,5,6,7) ~ "Middle (25–75k)",
+      INCOME3 == 8 ~ "High (75k+)",
+      TRUE ~ NA_character_
+    ),
+    
+    ## Marital status
+    marital = case_when(
+      MARITAL %in% c(1,6) ~ "Married/partnered",
+      MARITAL %in% c(2,3,4) ~ "Div/Wid/Sep",
+      MARITAL == 5 ~ "Never married",
+      TRUE ~ NA_character_
+    ),
+    
+    ## Employment
+    employment = case_when(
+      EMPLOY1 %in% c(1,2) ~ "Employed",
+      EMPLOY1 == 7 ~ "Retired",
+      EMPLOY1 %in% c(3,4,5,6,8) ~ "Unemployed",
+      TRUE ~ NA_character_
+    ),
+    
+    ## Health insurance
+    insured = case_when(
+      `_HLTHPL1` == 1 ~ "Yes",
+      `_HLTHPL1` == 2 ~ "No",
+      TRUE ~ NA_character_
+    ),
+    
+    ## Urban/rural status
+    urbstat = case_when(
+      `_URBSTAT` == 1 ~ "Urban",
+      `_URBSTAT` == 2 ~ "Rural",
+      TRUE ~ NA_character_
+    ),
+    
+    ## Race/ethnicity
+    race = case_when(
+      `_IMPRACE` == 1 ~ "White NH",
+      `_IMPRACE` == 2 ~ "Black NH",
+      `_IMPRACE` == 3 ~ "AIAN/NH/PI",
+      `_IMPRACE` == 4 ~ "Asian NH",
+      `_IMPRACE` == 5 ~ "Other NH",
+      `_IMPRACE` == 6 ~ "Multiracial NH",
+      `_IMPRACE` == 7 ~ "Hispanic",
+      TRUE ~ NA_character_
+    )
+  )
+```
+
+#Defining my exposures: loneliness and social support and creating the joint exposure categories
+```{r}
+brfss_current1 <- brfss_current1 %>%
+  mutate(
+    # Loneliness: 1 = lonely, 0 = not lonely
+    lonely = case_when(
+      SDLONELY %in% c(1, 2, 3) ~ 1,   # Always / Usually / Sometimes
+      SDLONELY %in% c(4, 5)    ~ 0,   # Rarely / Never
+      TRUE ~ NA_real_
+    ),
+
+    # Social support: 1 = low support, 0 = high support
+    support = case_when(
+      EMTSUPRT %in% c(1, 2) ~ 0,     # Always / Usually
+      EMTSUPRT %in% c(3, 4, 5) ~ 1,  # Sometimes / Rarely / Never
+      TRUE ~ NA_real_
+    ),
+
+    # Combined 4-category exposure
+    exp4 = case_when(
+      lonely == 0 & support == 0 ~ "Not lonely + High support",
+      lonely == 1 & support == 0 ~ "Lonely + High support",
+      lonely == 0 & support == 1 ~ "Not lonely + Low support",
+      lonely == 1 & support == 1 ~ "Lonely + Low support",
+      TRUE ~ NA_character_
+    )
+  )
+```
+
+#Quick weighting check 
+```{r}
+options(survey.lonely.psu = "adjust")
+
+brfss_design <- svydesign(
+  ids    = ~`_PSU`,
+  strata = ~`_STSTR`,
+  weights= ~`_LLCPWT`,
+  data   = brfss_current1,
+  nest   = TRUE
+)
+
+# Unweighted vs weighted smoking prevalence
+prop.table(table(brfss_current1$smoking, useNA = "no"))
+svymean(~smoking, design = brfss_design, na.rm = TRUE)
+```
+
+# Handling missing data with multiple imputation chain equation (mice =10)
+```{r}
+# variables needed for imputation
+imp_vars <- brfss_current1 %>%
+  select(smoking, inactivity, obesity, hypertension, cholesterol, diabetes,
+         lonely, support, sex, education, income, marital, employment, insured, urbstat, race,age_group)
+
+# Run multiple imputation
+brfss_imputated <- mice(imp_vars, m = 10, seed = 123)
+```
+
+# Reattach design vars, create clust3, and finalize imputed list
+# I need to make the outcomes, numeric to be able to get a sum score.
+# Building analytic datset
+```{r}
+# Re-attaching design variables to each completed dataset
+brfss_imputated_weighted <- lapply(1:brfss_imputated$m, function(i) {
+  cbind(complete(brfss_imputated, i), 
+        brfss_current1 %>% select(`_PSU`, `_STSTR`, `_LLCPWT`))
+})
+
+# Wrap into imputation List
+brfss_imputated_weighted <- imputationList(brfss_imputated_weighted)
+```
+
+
+```{r}
+brfss_imputated_weighted$imputations <- lapply(
+  brfss_imputated_weighted$imputations,
+  function(df) {
+    # Ensuring binary vars are numeric for the sum
+    df$smoking      <- as.numeric(as.character(df$smoking))
+    df$inactivity   <- as.numeric(as.character(df$inactivity))
+    df$obesity      <- as.numeric(as.character(df$obesity))
+    df$hypertension <- as.numeric(as.character(df$hypertension))
+    df$cholesterol  <- as.numeric(as.character(df$cholesterol))
+    df$diabetes     <- as.numeric(as.character(df$diabetes))
+
+    # Computing risk score and clustering:clust3 = 1 if ≥3 risk factors
+    df$poor_sum <- rowSums(
+      df[, c("smoking","inactivity","obesity",
+             "hypertension","cholesterol","diabetes")],
+      na.rm = TRUE
+    )
+    df$clust3 <- ifelse(df$poor_sum >= 3, 1, 0)
+
+    # Recreating 4-level exposure (exp4) using IMPUTED lonely + support
+    df$exp4 <- with(df, dplyr::case_when(
+      lonely == 0 & support == 0 ~ "Not lonely + High support",
+      lonely == 1 & support == 0 ~ "Lonely + High support",
+      lonely == 0 & support == 1 ~ "Not lonely + Low support",
+      lonely == 1 & support == 1 ~ "Lonely + Low support",
+      TRUE ~ NA_character_
+    ))
+    df$exp4 <- factor(
+      df$exp4,
+      levels = c("Not lonely + High support",
+                 "Lonely + High support",
+                 "Not lonely + Low support",
+                 "Lonely + Low support")
+    )
+
+    df
+  }
+)
+```
+
+
+#Building survey designs for each imputed dataset
+```{r}
+# List of survey designs to use in MIcombine models
+brfss_analytic <- lapply(brfss_imputated_weighted$imputations, function(df) {
+  svydesign(
+    ids     = ~`_PSU`,
+    strata  = ~`_STSTR`,
+    weights = ~`_LLCPWT`,
+    data    = df,
+    nest    = TRUE
+  )
+})
+
+summary(brfss_analytic)
+```
+
+#Generating prevalences
+```{r}
+# Helper function
+get_stratified_prev <- function(var, strata, design_list) {
+  # stratified prevalence within each imputed dataset
+  models <- lapply(design_list, function(dsgn) {
+    svyby(
+      as.formula(paste0("~", var)),
+      as.formula(paste0("~", strata)),
+      dsgn,
+      svymean,
+      na.rm = TRUE,
+      keep.var = TRUE
+    )
+  })
+  
+  # Aligning rownames so MIcombine works stratum by stratum
+  for (i in seq_along(models)) {
+    rownames(models[[i]]) <- models[[i]][[strata]]
+  }
+  
+  # Pool across imputations for each stratum level
+  pooled_list <- lapply(unique(models[[1]][[strata]]), function(level) {
+    sub_models <- lapply(models, function(m) m[level, ])
+    pooled <- MIcombine(sub_models)
+    
+    data.frame(
+      level        = level,
+      prev         = coef(pooled),
+      se           = sqrt(diag(vcov(pooled))),
+      variable     = var,
+      stratified_by = strata,
+      stringsAsFactors = FALSE
+    )
+  })
+  
+  out <- bind_rows(pooled_list)
+  out <- out %>%
+    mutate(
+      lower = prev - 1.96 * se,
+      upper = prev + 1.96 * se,
+      display = sprintf("%.1f%% (%.1f–%.1f)", prev*100, lower*100, upper*100)
+    )
+  return(out)
+}
+```
+
+
+# Prevalence of clust3 by exp4 (stratified descriptive figure)
+```{r}
+# Helper: stratified prevalence function
+get_stratified_prev <- function(var, strata, design_list) {
+  models <- lapply(design_list, function(dsgn) {
+    svyby(
+      as.formula(paste0("~", var)),
+      as.formula(paste0("~", strata)),
+      dsgn,
+      svymean,
+      na.rm = TRUE,
+      keep.var = TRUE
+    )
+  })
+  
+  # align rownames
+  for (i in seq_along(models)) {
+    rownames(models[[i]]) <- models[[i]][[strata]]
+  }
+  
+  pooled_list <- lapply(unique(models[[1]][[strata]]), function(level) {
+    sub_models <- lapply(models, function(m) m[level, ])
+    pooled <- MIcombine(sub_models)
+    data.frame(
+      level = level,
+      prev  = coef(pooled),
+      se    = sqrt(diag(vcov(pooled)))
+    )
+  })
+  
+  bind_rows(pooled_list)
+}
+
+# prevalence of clust3 stratified by exp4
+prev_exp4_clust3 <- get_stratified_prev("clust3", "exp4", brfss_analytic) %>%
+  mutate(
+    lower = prev - 1.96 * se,
+    upper = prev + 1.96 * se,
+    level = factor(level, levels = c("Not lonely + High support",
+                                     "Lonely + High support",
+                                     "Not lonely + Low support",
+                                     "Lonely + Low support"))
+  )
+
+# Bar chart with 95% CIs
+p2 <- ggplot(prev_exp4_clust3, aes(x = level, y = prev)) +
+  geom_col(fill = "firebrick") +
+  geom_errorbar(aes(ymin = lower, ymax = upper), width = 0.15) +
+  scale_y_continuous(labels = scales::percent_format(accuracy = 1)) +
+  labs(
+    title = "Figure 2. Weighted prevalence of ≥3 risk factors by loneliness + social support group",
+    x = "Exposure group",
+    y = "Weighted prevalence (%)",
+    caption = "Weighted estimates pooled across 10 imputations."
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(axis.text.x = element_text(angle = 20, hjust = 1))
+
+print(p2)
+
+ggsave(
+  filename = "figure2_prevalence_exp4_clust3.png",
+  plot     = p2,
+  width    = 8,      # wider
+  height   = 6,      # taller
+  dpi      = 300,
+  bg       = "white"
+)
+```
+
+
+#Running a logistic regression
+```{r}
+run_or <- function(formula, design_list) {
+  models <- lapply(design_list, function(dsgn) {
+    svyglm(formula, design = dsgn, family = quasibinomial())
+  })
+  
+  pooled <- MIcombine(models)
+  
+  # exponentiate to get ORs + 95% CI
+  results <- exp(cbind(
+    OR = coef(pooled),
+    confint(pooled)
+  ))
+  
+  return(results)
+}
+```
+
+
+#Unadjusted logistic regression  
+```{r}
+or_unadj <- run_or(clust3 ~ exp4, brfss_analytic)
+print(or_unadj)
+```
+
+#Adjusted logistic regression
+```{r}
+or_adj<- run_or(clust3 ~ exp4 + age_group + sex + race + education, brfss_analytic)
+print(or_adj)
+```
+
+#Generating a forest plot
+```{r}
+# Convert pooled adjusted ORs to a data frame
+df_or <- as.data.frame(or_adj)
+df_or$term <- rownames(or_adj)
+
+# Keep only the exposure terms and clean labels
+df_or <- df_or %>%
+  filter(grepl("^exp4", term)) %>%                       # only exp4 levels
+  transmute(
+    group = dplyr::recode(term,
+      `exp4Lonely + High support`    = "Lonely + High support",
+      `exp4Not lonely + Low support` = "Not lonely + Low support",
+      `exp4Lonely + Low support`     = "Lonely + Low support"
+    ),
+    OR    = `OR`,
+    lower = `2.5 %`,
+    upper = `97.5 %`
+  ) %>%
+  # order groups so the highest-risk group is on top
+  mutate(group = factor(
+    group,
+    levels = c("Lonely + Low support",
+               "Not lonely + Low support",
+               "Lonely + High support")
+  ))
+
+# Forest plot of adjusted ORs
+p_or <- ggplot(df_or, aes(x = group, y = OR)) +
+  geom_hline(yintercept = 1, linetype = "dashed") +
+  geom_point(size = 3) +
+  geom_errorbar(aes(ymin = lower, ymax = upper), width = 0.08) +
+  coord_flip() +
+  labs(
+    title = "Figure 3. Adjusted ORs for ≥3 risk factors by loneliness + social support",
+    subtitle = "Reference: Not lonely + High support",
+    x = "",
+    y = "Odds Ratio (OR)",
+    caption = "Adjusted for age, sex, race/ethnicity, and education; pooled across 10 imputations."
+  ) +
+  theme_minimal(base_size = 12)
+
+print(p_or)
+
+# Save high-res versions
+ggsave("figure1_forest_OR.png", p_or, width = 10, height = 6, dpi = 300, bg = "white")
+ggsave("figure1_forest_OR.pdf",  p_or, width = 8, height = 6)
+```
+
+#Generating Table 2
+
+```{r}
+library(dplyr)
+library(gt)
+library(tibble)
+
+clean_or <- function(result, model) {
+  as.data.frame(result) %>%
+    tibble::rownames_to_column("term") %>%
+    filter(grepl("^exp4", term)) %>%              # keep only exposure terms
+    mutate(
+      exposure = dplyr::recode(term,
+        "exp4Lonely + High support"    = "Lonely + High support",
+        "exp4Not lonely + Low support" = "Not lonely + Low support",
+        "exp4Lonely + Low support"     = "Lonely + Low support"
+      ),
+      value = sprintf("%.2f (%.2f–%.2f)", OR, `2.5 %`, `97.5 %`),
+      model = model
+    ) %>%
+    select(exposure, model, value)
+}
+
+# Tidy both models
+df_unadj_or <- clean_or(or_unadj, "Unadjusted OR")
+df_adj_or   <- clean_or(or_adj,   "Adjusted OR")
+
+# Merge side by side
+table_exposure_or <- full_join(
+  df_unadj_or %>% select(exposure, `Unadjusted OR` = value),
+  df_adj_or   %>% select(exposure, `Adjusted OR`   = value),
+  by = "exposure"
+)
+
+gt_exposure_or <- table_exposure_or %>%
+  gt(rowname_col = "exposure") %>%
+  tab_header(
+    title = md("**Table 2. Odds Ratios for Clustering of ≥3 CVD Risk Factors by Social Exposure Group**")
+  ) %>%
+  cols_label(
+    exposure       = "Exposure Group",
+    `Unadjusted OR`= "Unadjusted OR (95% CI)",
+    `Adjusted OR`  = "Adjusted OR (95% CI)"
+  ) %>%
+  fmt_missing(everything(), missing_text = "—") %>%
+  tab_source_note(
+    md("*Reference group: Not lonely + High support. Adjusted for age, sex, race/ethnicity, and education.*")
+  ) %>%
+  tab_options(
+    table.font.size   = px(12),
+    data_row.padding  = px(4),
+    heading.align     = "center"
+  )
+
+gt_exposure_or
+
+# Save if you want an image
+gt::gtsave(gt_exposure_or,
+           filename = "Table_exposure_OR.png",
+           vwidth   = 1200,
+           zoom     = 1.1)
+```
+
+#Heatmap: Prevalence of individual risk factors by exp4 ----
+```{r}
+risk_vars <- c("smoking", "inactivity", "obesity",
+               "hypertension", "cholesterol", "diabetes")
+
+risk_labels <- c(
+  smoking      = "Current smoker",
+  inactivity   = "Physically inactive",
+  obesity      = "BMI ≥ 25",
+  hypertension = "Hypertension",
+  cholesterol  = "High cholesterol",
+  diabetes     = "Diabetes"
+)
+
+
+p_heat <- purrr::map_dfr(
+  risk_vars,
+  ~ get_stratified_prev(.x, "exp4", brfss_analytic) %>%
+      dplyr::mutate(outcome = risk_labels[.x])
+) %>%
+  dplyr::mutate(
+    level = factor(level,
+                   levels = c("Not lonely + High support",
+                              "Lonely + High support",
+                              "Not lonely + Low support",
+                              "Lonely + Low support"))
+  ) %>%
+  ggplot(aes(x = outcome, y = level, fill = prev * 100)) +
+    geom_tile(color = "white") +
+    geom_text(aes(label = sprintf("%.1f%%", prev * 100)), size = 3) +
+    scale_fill_gradient(low = "white", high = "firebrick",
+                        name = "Prevalence (%)") +
+    labs(
+      title = "Figure 4. Weighted prevalence of individual CVD risk factors",
+      subtitle = "By loneliness + social support group",
+      x = "CVD Risk Factor",
+      y = "Exposure Group"
+    ) +
+    theme_minimal(base_size = 11) +
+    theme(axis.text.x = element_text(angle = 20, hjust = 1))
+
+print(p_heat)
+
+ggsave(
+  filename = "figure4_heatmap.png",
+  plot     = p_heat,
+  width    = 10,      # wider
+  height   = 7,      # taller
+  dpi      = 300,
+  bg       = "white"
+)
+```
+
+
+#Generating a table 1
+```{r echo=TRUE}
+# ---- choose the source ONCE ----
+table1_source <- brfss_analytic[[1]]   # <- weighted, single imputed design
+# table1_source <- brfss_imputated_weighted$imputations[[1]]  # <- unweighted data.frame
+
+# ---- variables to include (same list you used) ----
+table1_vars <- c(
+  "age_group","sex","race","education",
+  "smoking","inactivity","obesity","hypertension","cholesterol","diabetes"
+)
+
+
+tbl1 <- tbl_svysummary(
+  data      = table1_source,
+  by        = "exp4",
+  include   = all_of(table1_vars),
+  statistic = all_categorical() ~ "{n} ({p}%)",
+  percent   = "row",
+  label = list(
+    age_group="Age Group, years", sex="Sex", race="Race/Ethnicity",
+    education="Education",
+    smoking="Current Smoker", inactivity="Physical Inactivity",
+    obesity="Obese (BMI >= 25)", hypertension="Hypertension",
+    cholesterol="High Cholesterol", diabetes="Diabetes"
+  )
+) |>
+  add_overall() |>
+  modify_caption("**Table 1. Characteristics of Study Participants by Social Exposure Group**") |>
+  bold_labels()
+
+print(tbl1)
+
+
+# save Table 1 as image/PDF
+
+gt_tbl <- gtsummary::as_gt(tbl1)
+gt::gtsave(gt_tbl, filename = "Table1.png", vwidth = 2400, zoom = 1.25)
+gt::gtsave(gt_tbl, filename = "Table1.pdf")
+```
+
+
+
+```{r fig1_flowchart, message=FALSE, warning=FALSE}
+
+N_total   <- nrow(brfss23)                         # raw BRFSS 2023
+N_midlife <- nrow(brfss_current1)                  # after restricting to 45–64
+N_final   <- nrow(brfss_analytic[[1]]$variables)   # analytic sample (first design)
+
+weighted_pop         <- sum(weights(brfss_analytic[[1]]), na.rm = TRUE)
+weighted_pop_million <- weighted_pop / 1e6
+
+# build flow chart
+flow_spec <- glue("
+digraph flow {{
+  graph [rankdir = TB]
+  node [shape = box, fontname = 'Helvetica', fontsize = 11]
+
+  a [label = 'BRFSS 2023 respondents\\nN = {format(N_total, big.mark = \",\") }']
+  b [label = 'Midlife adults 45–64 years\\nN = {format(N_midlife, big.mark = \",\") }']
+  c [label = 'Final analytic sample\\nN = {format(N_final, big.mark = \",\")}\\nRepresents ≈ {round(weighted_pop_million, 1)} million U.S. adults (45–64)']
+
+  a -> b [label = 'Exclude age <45 or >64', fontsize = 9]
+  b -> c [label = 'Multiple imputation (m = 10)', fontsize = 9]
+}}
+")
+
+flow_plot <- grViz(flow_spec)
+flow_plot
+
+# save as high-res PNG
+svg_txt <- export_svg(flow_plot)
+rsvg_png(charToRaw(svg_txt),
+         file  = "Figure1_flowchart.png",
+         width = 1200,
+         height = 800)
+```
+
