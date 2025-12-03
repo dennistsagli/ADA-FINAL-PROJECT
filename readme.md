@@ -96,7 +96,7 @@ Results exported as a formatted Table 2 (PNG).
 	3.	Ensure the working directory contains BRFSS data (LLCP2023.XPT)
 	4.	Install missing packages as prompted
 	5.	Knit the Rmd to HTML or run chunk-by-chunk
-If the BRFSS dataset is not included, download it at:
+Download the BRFSS 2023 dataset at:
 https://www.cdc.gov/brfss/annual_data/2023/files/LLCP2023XPT.zip
 
 ----------------------------------------------------------------------------------------------------------------------------------------------
