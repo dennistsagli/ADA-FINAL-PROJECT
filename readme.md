@@ -1,7 +1,7 @@
-#ADA Final Project: Loneliness, Social Support, and Cardiometabolic Risk
-#A Population-Based Study Using the 2023 Behavioral Risk Factor Surveillance System."
+# ADA Final Project: Loneliness, Social Support, and Cardiometabolic Risk
+# A Population-Based Study Using the 2023 Behavioral Risk Factor Surveillance System."
 ----------------------------------------------------------------------------------------------------------------------------------------------
-##Project Description
+## Project Description
 ----------------------------------------------------------------------------------------------------------------------------------------------
 This repository contains all code and accompanying materials for my Advanced Data Analysis (ADA) Final Project.
 Using the 2023 Behavioral Risk Factor Surveillance System (BRFSS), this project investigates whether joint exposure to loneliness 
